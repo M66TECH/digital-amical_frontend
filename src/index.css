@@ -191,10 +191,10 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 0.875rem 1.75rem;
-  font-weight: 600;
-  font-size: 0.95rem;
-  border-radius: 14px;
+  padding: 0.75rem 1.5rem;
+  font-weight: 500;
+  font-size: 0.9rem;
+  border-radius: 12px;
   border: none;
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
@@ -249,9 +249,9 @@ body {
   left: 0;
   top: 0;
   height: 100vh;
-  width: 280px;
+  width: 220px;
   background: linear-gradient(180deg, var(--slate-900) 0%, var(--slate-800) 100%);
-  padding: 2rem;
+  padding: 1rem;
   display: flex;
   flex-direction: column;
   z-index: 100;
@@ -261,14 +261,15 @@ body {
 .sidebar-link {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 1rem 1.25rem;
-  border-radius: 14px;
+  gap: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 12px;
   color: var(--slate-400);
   text-decoration: none;
   font-weight: 500;
   transition: all 0.3s ease;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.85rem;
 }
 
 .sidebar-link:hover {
@@ -289,18 +290,30 @@ body {
 
 .input-premium {
   width: 100%;
-  padding: 1rem 1.25rem;
-  border: 2px solid var(--slate-200);
-  border-radius: 14px;
-  font-size: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--slate-300);
+  border-radius: 8px;
+  font-size: 0.95rem;
   background: white;
-  transition: all 0.3s ease;
+  transition: all 0.2s ease;
   outline: none;
 }
 
-.input-premium:focus {
+.input-premium-sm {
+  width: 100%;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid var(--slate-300);
+  border-radius: 6px;
+  font-size: 0.9rem;
+  background: white;
+  transition: all 0.2s ease;
+  outline: none;
+}
+
+.input-premium:focus,
+.input-premium-sm:focus {
   border-color: var(--primary-500);
-  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
 }
 
 .input-premium::placeholder {
@@ -313,24 +326,24 @@ body {
 
 .stat-card {
   background: white;
-  border-radius: 20px;
-  padding: 1.75rem;
+  border-radius: 16px;
+  padding: 1.25rem 1.5rem;
   display: flex;
   align-items: center;
-  gap: 1.5rem;
+  gap: 1.25rem;
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   border: 1px solid var(--slate-100);
 }
 
 .stat-card:hover {
-  transform: translateY(-4px) scale(1.02);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+  transform: translateY(-3px) scale(1.01);
+  box-shadow: 0 15px 30px rgba(0, 0, 0, 0.08);
 }
 
 .stat-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -352,7 +365,7 @@ body {
 }
 
 .stat-value {
-  font-size: 2.25rem;
+  font-size: 1.75rem;
   font-weight: 800;
   line-height: 1;
   color: var(--slate-900);
@@ -361,7 +374,7 @@ body {
 
 .stat-label {
   color: var(--slate-500);
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   margin-top: 0.25rem;
 }
 
@@ -379,20 +392,23 @@ body {
 }
 
 .table-premium th {
-  padding: 1rem 1.5rem;
+  padding: 0.875rem 1.25rem;
   text-align: left;
   font-weight: 600;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--slate-500);
   border-bottom: 2px solid var(--slate-100);
+  white-space: nowrap;
 }
 
 .table-premium td {
-  padding: 1.25rem 1.5rem;
+  padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--slate-100);
   vertical-align: middle;
+  font-size: 0.9rem;
+  white-space: nowrap;
 }
 
 .table-premium tbody tr {
@@ -443,9 +459,9 @@ body {
    ======================================== */
 
 .avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, createContext, useContext } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import api from './api';
+import { supabase } from './supabase';
 import {
   Users,
   LayoutDashboard,
@@ -31,36 +31,62 @@ export function useAuth() {
 
 function App() {
   const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      api.get('/user')
-        .then(res => {
-          setUser(res.data);
-          setLoading(false);
-        })
-        .catch(() => {
-          localStorage.removeItem('token');
-          setLoading(false);
-        });
-    } else {
-      setLoading(false);
-    }
+    // Récupère la session initiale
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        setUser(session.user);
+        fetchProfile(session.user.id);
+      } else {
+        setLoading(false);
+      }
+    });
+
+    // Écoute les changements d'état d'auth
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setUser(session.user);
+        fetchProfile(session.user.id);
+      } else {
+        setUser(null);
+        setProfile(null);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  const login = (userData, token) => {
-    localStorage.setItem('token', token);
-    setUser(userData);
+  const fetchProfile = async (userId) => {
+    const { data, error } = await supabase
+      .from('profils')
+      .select('*')
+      .eq('id', userId)
+      .single();
+
+    if (!error && data) {
+      setProfile(data);
+    }
+    setLoading(false);
   };
 
-  const logout = () => {
-    api.post('/logout').finally(() => {
-      localStorage.removeItem('token');
-      setUser(null);
-    });
+  const login = async (email, password) => {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    return data;
   };
+
+  const logout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  // L'objet enrichi transmis au contexte (user Supabase + profil)
+  const authUser = user
+    ? { ...user, name: profile?.nom_complet || user.email, role: profile?.role || 'membre', status: profile?.statut || 'pending' }
+    : null;
 
   if (loading) {
     return (
@@ -72,16 +98,86 @@ function App() {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout }}>
+    <AuthContext.Provider value={{ user: authUser, login, logout, fetchProfile }}>
       <Router>
         <Routes>
           <Route path="/" element={<Home />} />
-          <Route path="/login" element={user ? <Navigate to="/dashboard" /> : <Login />} />
-          <Route path="/register" element={user ? <Navigate to="/dashboard" /> : <Register />} />
-          <Route path="/*" element={user ? <DashboardLayout /> : <Navigate to="/login" />} />
+          <Route path="/login" element={authUser ? <Navigate to="/dashboard" /> : <Login />} />
+          <Route path="/register" element={authUser ? <Navigate to="/dashboard" /> : <Register />} />
+
+          {/* Vérification du statut "pending" avant d'accéder au dashboard */}
+          <Route
+            path="/*"
+            element={
+              !authUser ? (
+                <Navigate to="/login" />
+              ) : authUser.status === 'pending' ? (
+                <WaitingRoom />
+              ) : (
+                <DashboardLayout />
+              )
+            }
+          />
         </Routes>
       </Router>
     </AuthContext.Provider>
+  );
+}
+
+// ============================================
+// WAITING ROOM PAGE (Pour les profils 'pending')
+// ============================================
+function WaitingRoom() {
+  const { user, logout } = useAuth();
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'linear-gradient(135deg, var(--slate-50) 0%, var(--slate-100) 100%)',
+      padding: '1rem'
+    }}>
+      <div className="card-premium animate-fade-in-up" style={{ maxWidth: '450px', width: '100%', textAlign: 'center', padding: '3rem 2rem' }}>
+        <div style={{
+          width: '70px',
+          height: '70px',
+          borderRadius: '50%',
+          background: 'var(--amber-100)',
+          color: 'var(--amber-600)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          margin: '0 auto 1.5rem'
+        }}>
+          <Clock size={34} />
+        </div>
+
+        <h2 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--slate-900)', marginBottom: '1rem' }}>
+          En attente de validation
+        </h2>
+
+        <p style={{ color: 'var(--slate-600)', lineHeight: '1.6', marginBottom: '2rem' }}>
+          Bonjour <strong>{user?.name?.split(' ')[0]}</strong>,<br /><br />
+          Votre inscription a bien été enregistrée. Cependant, un membre du bureau doit vérifier et valider votre profil avant que vous ne puissiez accéder à la plateforme.
+        </p>
+
+        <div style={{ padding: '1rem', background: 'var(--slate-50)', borderRadius: '8px', border: '1px solid var(--slate-200)', marginBottom: '2rem' }}>
+          <p style={{ color: 'var(--slate-500)', fontSize: '0.9rem', margin: 0 }}>
+            Vous recevrez un email dès que votre compte sera activé.
+          </p>
+        </div>
+
+        <button
+          onClick={logout}
+          className="btn-premium btn-outline-premium"
+          style={{ width: '100%' }}
+        >
+          <LogOut size={18} style={{ marginRight: '0.5rem' }} /> Se déconnecter pour l'instant
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -99,6 +195,10 @@ function DashboardLayout() {
 
   if (user?.role === 'admin' || user?.role === 'bureau') {
     navItems.push({ name: 'Validations', path: '/members/pending', icon: UserCheck });
+  }
+
+  if (user?.role === 'admin') {
+    navItems.push({ name: 'Logs système', path: '/admin/logs', icon: Activity });
   }
 
   return (
@@ -155,7 +255,7 @@ function DashboardLayout() {
             marginBottom: '1rem'
           }}>
             <div className="avatar avatar-indigo">
-              {user?.name.charAt(0).toUpperCase()}
+              {user?.name?.charAt(0).toUpperCase()}
             </div>
             <div style={{ overflow: 'hidden' }}>
               <div style={{ color: 'white', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -180,9 +280,9 @@ function DashboardLayout() {
 
       {/* Main Content */}
       <main style={{
-        marginLeft: '280px',
+        marginLeft: '220px',
         flex: 1,
-        padding: '2.5rem 3rem',
+        padding: '2rem',
         background: 'linear-gradient(180deg, var(--slate-50) 0%, white 100%)'
       }}>
         <div className="animate-fade-in-up">
@@ -190,6 +290,7 @@ function DashboardLayout() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/members" element={<Members />} />
             <Route path="/members/pending" element={<PendingMembers />} />
+            <Route path="/admin/logs" element={user?.role === 'admin' ? <AuditLogs /> : <Navigate to="/dashboard" />} />
           </Routes>
         </div>
       </main>
@@ -369,11 +470,16 @@ function Login() {
     setLoading(true);
     setError('');
     try {
-      const res = await api.post('/login', { email, password });
-      login(res.data.user, res.data.token);
+      await login(email, password);
       navigate('/dashboard');
     } catch (err) {
-      setError(err.response?.data?.message || err.response?.data?.errors?.email?.[0] || 'Identifiants incorrects');
+      if (err.message?.includes('Invalid login credentials')) {
+        setError('Email ou mot de passe incorrect.');
+      } else if (err.message?.includes('Email not confirmed')) {
+        setError('Votre email n\'a pas encore été confirmé. Vérifiez votre boîte mail.');
+      } else {
+        setError(err.message || 'Erreur lors de la connexion.');
+      }
     } finally {
       setLoading(false);
     }
@@ -472,24 +578,70 @@ function Login() {
 // REGISTER PAGE
 // ============================================
 function Register() {
-  const [name, setName] = useState('');
+  const [prenom, setPrenom] = useState('');
+  const [nom, setNom] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
+
+  // Champs additionnels
+  const [categorie, setCategorie] = useState('etudiant'); // 'diplome', 'eleve', 'etudiant'
+  const [specialite, setSpecialite] = useState('');
+  const [fonction, setFonction] = useState('');
+  const [etablissement, setEtablissement] = useState('');
+  const [universite, setUniversite] = useState('');
+  const [telephone, setTelephone] = useState('');
+
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (password !== passwordConfirmation) {
+      setError('Les mots de passe ne correspondent pas.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
     setLoading(true);
     setError('');
     setSuccess('');
     try {
-      const res = await api.post('/register', { name, email, password, password_confirmation: passwordConfirmation });
-      setSuccess(res.data.message || 'Inscription réussie ! Votre demande est en attente de validation.');
+      // 1. Créer le compte Supabase Auth
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: `${prenom} ${nom}`.trim(),
+            prenom,
+            nom,
+            categorie,
+            specialite: categorie === 'diplome' ? specialite : null,
+            fonction: categorie === 'diplome' ? fonction : null,
+            etablissement: categorie === 'eleve' ? etablissement : null,
+            universite: categorie === 'etudiant' ? universite : null,
+            telephone
+          }
+        }
+      });
+
+      if (signUpError) throw signUpError;
+
+      // 2. Le profil est automatiquement créé via le trigger SQL 'creer_profil_nouvel_utilisateur'
+
+      setSuccess('Inscription réussie ! Votre demande est en attente de validation par le bureau.');
     } catch (err) {
-      setError(err.response?.data?.message || Object.values(err.response?.data?.errors || {}).flat().join(' ') || 'Erreur lors de l\'inscription');
+      if (err.message?.includes('User already registered')) {
+        setError('Un compte existe déjà avec cet email.');
+      } else if (err.message?.includes('Password should be at least')) {
+        setError('Le mot de passe doit contenir au moins 6 caractères.');
+      } else {
+        setError(err.message || 'Erreur lors de l\'inscription.');
+      }
     } finally {
       setLoading(false);
     }
@@ -528,73 +680,190 @@ function Register() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-              Nom complet
-            </label>
-            <input
-              type="text"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              required
-              placeholder="Jean Dupont"
-              className="input-premium"
-            />
-          </div>
-
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-              Adresse email
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              required
-              placeholder="jean@universite.fr"
-              className="input-premium"
-            />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '2rem' }}>
-            <div>
-              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-                Mot de passe
-              </label>
-              <input
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                required
-                placeholder="••••••••"
-                className="input-premium"
-              />
+        {!success && (
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Prénom <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  value={prenom}
+                  onChange={e => setPrenom(e.target.value)}
+                  required
+                  pattern="^[a-zA-ZÀ-ÿ\s\-']+$"
+                  title="Le prénom ne doit contenir que des lettres, des espaces, des tirets ou des apostrophes."
+                  placeholder="Ex: Jean"
+                  className="input-premium-sm"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Nom <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  value={nom}
+                  onChange={e => setNom(e.target.value)}
+                  required
+                  pattern="^[a-zA-ZÀ-ÿ\s\-']+$"
+                  title="Le nom ne doit contenir que des lettres, des espaces, des tirets ou des apostrophes."
+                  placeholder="Ex: Dupont"
+                  className="input-premium-sm"
+                />
+              </div>
             </div>
-            <div>
-              <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 500, color: 'var(--slate-700)', fontSize: '0.9rem' }}>
-                Confirmer
-              </label>
-              <input
-                type="password"
-                value={passwordConfirmation}
-                onChange={e => setPasswordConfirmation(e.target.value)}
-                required
-                placeholder="••••••••"
-                className="input-premium"
-              />
-            </div>
-          </div>
 
-          <button
-            type="submit"
-            className="btn-premium btn-primary-premium"
-            style={{ width: '100%' }}
-            disabled={loading}
-          >
-            {loading ? 'Inscription en cours...' : 'Créer mon compte'}
-          </button>
-        </form>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Adresse email <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  required
+                  placeholder="jean@universite.fr"
+                  className="input-premium-sm"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Téléphone <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="tel"
+                  value={telephone}
+                  onChange={e => setTelephone(e.target.value)}
+                  required
+                  pattern="^\+?[0-9\s\-]{8,}$"
+                  title="Le numéro de téléphone doit contenir au moins 8 chiffres (indificatif + ou espaces acceptés)"
+                  placeholder="Ex: +1 234 567 890"
+                  className="input-premium-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                Vous êtes... <span style={{ color: 'var(--error)' }}>*</span>
+              </label>
+              <select
+                value={categorie}
+                onChange={e => setCategorie(e.target.value)}
+                className="input-premium-sm"
+                style={{ cursor: 'pointer', appearance: 'none', background: 'white url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%23131313%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E") no-repeat right 0.75rem top 50%', backgroundSize: '0.65rem auto' }}
+              >
+                <option value="etudiant">Étudiant(e)</option>
+                <option value="eleve">Élève</option>
+                <option value="diplome">Diplômé(e)</option>
+              </select>
+            </div>
+
+            {categorie === 'etudiant' && (
+              <div className="animate-fade-in">
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Nom de votre université <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  value={universite}
+                  onChange={e => setUniversite(e.target.value)}
+                  required
+                  placeholder="Ex: Université de Paris"
+                  className="input-premium-sm"
+                />
+              </div>
+            )}
+
+            {categorie === 'eleve' && (
+              <div className="animate-fade-in">
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Nom de votre établissement <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  value={etablissement}
+                  onChange={e => setEtablissement(e.target.value)}
+                  required
+                  placeholder="Ex: Lycée Victor Hugo"
+                  className="input-premium-sm"
+                />
+              </div>
+            )}
+
+            {categorie === 'diplome' && (
+              <div className="animate-fade-in" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                    Spécialité <span style={{ color: 'var(--error)' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={specialite}
+                    onChange={e => setSpecialite(e.target.value)}
+                    required
+                    placeholder="Ex: Informatique"
+                    className="input-premium-sm"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                    Fonction actuelle <span style={{ color: 'var(--error)' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={fonction}
+                    onChange={e => setFonction(e.target.value)}
+                    required
+                    placeholder="Ex: Ingénieur Logiciel"
+                    className="input-premium-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '0.25rem' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Mot de passe <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  required
+                  placeholder="••••••••"
+                  className="input-premium-sm"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600, color: 'var(--slate-700)', fontSize: '0.85rem' }}>
+                  Confirmer <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="password"
+                  value={passwordConfirmation}
+                  onChange={e => setPasswordConfirmation(e.target.value)}
+                  required
+                  placeholder="••••••••"
+                  className="input-premium-sm"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="btn-premium btn-primary-premium"
+              style={{ width: '100%', marginTop: '0.75rem', padding: '0.875rem', fontSize: '1rem' }}
+              disabled={loading}
+            >
+              {loading ? 'Inscription en cours...' : 'Créer mon compte'}
+            </button>
+          </form>
+        )}
 
         <div style={{ marginTop: '2rem', textAlign: 'center' }}>
           <p style={{ color: 'var(--slate-500)', fontSize: '0.9rem' }}>
@@ -617,11 +886,39 @@ function Register() {
 // ============================================
 function Dashboard() {
   const { user } = useAuth();
+  const [stats, setStats] = useState({ total: 0, newThisMonth: 0, events: 3 });
 
-  const stats = [
-    { icon: Users, value: '126', label: 'Membres Actifs', type: 'indigo' },
-    { icon: TrendingUp, value: '+24', label: 'Nouveaux ce mois', type: 'emerald' },
-    { icon: Activity, value: '3', label: 'Événements à venir', type: 'amber' }
+  useEffect(() => {
+    const fetchStats = async () => {
+      // Membres actifs
+      const { count: totalCount } = await supabase
+        .from('profils')
+        .select('*', { count: 'exact', head: true })
+        .eq('statut', 'active');
+
+      // Nouveaux ce mois
+      const firstDayOfMonth = new Date();
+      firstDayOfMonth.setDate(1);
+      firstDayOfMonth.setHours(0, 0, 0, 0);
+      const { count: newCount } = await supabase
+        .from('profils')
+        .select('*', { count: 'exact', head: true })
+        .eq('statut', 'active')
+        .gte('cree_le', firstDayOfMonth.toISOString());
+
+      setStats({
+        total: totalCount || 0,
+        newThisMonth: newCount || 0,
+        events: 3
+      });
+    };
+    fetchStats();
+  }, []);
+
+  const statCards = [
+    { icon: Users, value: stats.total.toString(), label: 'Membres Actifs', type: 'indigo' },
+    { icon: TrendingUp, value: `+${stats.newThisMonth}`, label: 'Nouveaux ce mois', type: 'emerald' },
+    { icon: Activity, value: stats.events.toString(), label: 'Événements à venir', type: 'amber' }
   ];
 
   const quickActions = [
@@ -659,28 +956,32 @@ function Dashboard() {
       <div style={{ marginBottom: '2.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
           <h1 style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--slate-900)' }}>
-            Bonjour, {user?.name.split(' ')[0]} 👋
+            Bonjour, {user?.name?.split(' ')[0]} 👋
           </h1>
         </div>
         <p style={{ color: 'var(--slate-500)', fontSize: '1.05rem' }}>
-          Voici un aperçu de l'activité de votre amicale aujourd'hui.
+          {(user?.role === 'admin' || user?.role === 'bureau')
+            ? "Voici un aperçu de l'activité de votre amicale aujourd'hui."
+            : "Bienvenue sur votre espace membre."}
         </p>
       </div>
 
-      {/* Stats Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
-        {stats.map((stat, i) => (
-          <div key={i} className="stat-card animate-fade-in-up" style={{ animationDelay: `${i * 0.1}s` }}>
-            <div className={`stat-icon ${stat.type}`}>
-              <stat.icon size={28} />
+      {/* Stats Grid (Admin/Bureau Uniquement) */}
+      {(user?.role === 'admin' || user?.role === 'bureau') && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '3rem' }}>
+          {statCards.map((stat, i) => (
+            <div key={i} className="stat-card animate-fade-in-up" style={{ animationDelay: `${i * 0.1}s` }}>
+              <div className={`stat-icon ${stat.type}`}>
+                <stat.icon size={28} />
+              </div>
+              <div>
+                <div className="stat-value">{stat.value}</div>
+                <div className="stat-label">{stat.label}</div>
+              </div>
             </div>
-            <div>
-              <div className="stat-value">{stat.value}</div>
-              <div className="stat-label">{stat.label}</div>
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* Quick Actions */}
       <div style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -717,7 +1018,7 @@ function Dashboard() {
           </div>
         ))}
       </div>
-    </div>
+    </div >
   );
 }
 
@@ -729,10 +1030,19 @@ function Members() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/members').then(res => {
-      setMembers(res.data.members);
+    const fetchMembers = async () => {
+      const { data, error } = await supabase
+        .from('profils')
+        .select('*')
+        .eq('statut', 'active')
+        .order('nom_complet', { ascending: true });
+
+      if (!error && data) {
+        setMembers(data);
+      }
       setLoading(false);
-    }).catch(() => setLoading(false));
+    };
+    fetchMembers();
   }, []);
 
   return (
@@ -773,14 +1083,14 @@ function Members() {
                 <tr key={m.id} className="animate-fade-in" style={{ animationDelay: `${i * 0.05}s` }}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                      <div className="avatar avatar-indigo">{m.name.charAt(0)}</div>
-                      <span style={{ fontWeight: 600, color: 'var(--slate-800)' }}>{m.name}</span>
+                      <div className="avatar avatar-indigo">{(m.nom_complet || m.email)?.charAt(0)}</div>
+                      <span style={{ fontWeight: 600, color: 'var(--slate-800)' }}>{m.nom_complet || 'N/A'}</span>
                     </div>
                   </td>
                   <td style={{ color: 'var(--slate-600)' }}>{m.email}</td>
                   <td>
-                    <span className={`badge-premium ${m.status === 'active' ? 'badge-success' : 'badge-neutral'}`}>
-                      {m.status === 'active' ? 'Actif' : m.status}
+                    <span className={`badge-premium ${m.statut === 'active' ? 'badge-success' : 'badge-neutral'}`}>
+                      {m.statut === 'active' ? 'Actif' : m.statut}
                     </span>
                   </td>
                   <td>
@@ -815,21 +1125,32 @@ function PendingMembers() {
     loadMembers();
   }, []);
 
-  const loadMembers = () => {
+  const loadMembers = async () => {
     setLoading(true);
-    api.get('/members/pending').then(res => {
-      setMembers(res.data.members);
-      setLoading(false);
-    }).catch(() => setLoading(false));
+    const { data, error } = await supabase
+      .from('profils')
+      .select('*')
+      .eq('statut', 'pending')
+      .order('cree_le', { ascending: true });
+
+    if (!error && data) {
+      setMembers(data);
+    }
+    setLoading(false);
   };
 
   const handleStatus = async (id, status) => {
     setProcessing(id);
     try {
-      await api.post(`/members/${id}/status`, { status });
-      loadMembers();
-    } catch (error) {
-      alert('Erreur lors de la mise à jour');
+      const { error } = await supabase.rpc('admin_definir_role_statut', {
+        p_id_utilisateur: id,
+        p_statut: status
+      });
+
+      if (error) throw error;
+      await loadMembers();
+    } catch (err) {
+      alert('Erreur lors de la mise à jour : ' + err.message);
     } finally {
       setProcessing(null);
     }
@@ -885,14 +1206,14 @@ function PendingMembers() {
                 <tr key={m.id} className="animate-fade-in" style={{ animationDelay: `${i * 0.05}s` }}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                      <div className="avatar avatar-amber">{m.name.charAt(0)}</div>
-                      <span style={{ fontWeight: 600, color: 'var(--slate-800)' }}>{m.name}</span>
+                      <div className="avatar avatar-amber">{(m.nom_complet || m.email)?.charAt(0)}</div>
+                      <span style={{ fontWeight: 600, color: 'var(--slate-800)' }}>{m.nom_complet || 'N/A'}</span>
                     </div>
                   </td>
                   <td style={{ color: 'var(--slate-600)' }}>{m.email}</td>
                   <td style={{ color: 'var(--slate-500)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <Clock size={14} />
-                    {new Date(m.created_at).toLocaleDateString('fr-FR')}
+                    {new Date(m.cree_le).toLocaleDateString('fr-FR')}
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
@@ -928,6 +1249,205 @@ function PendingMembers() {
                     </div>
                   </td>
                 </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+// ============================================
+// AUDIT LOGS PAGE (Admin Only)
+// ============================================
+function AuditLogs() {
+  const { user } = useAuth();
+  const [logs, setLogs] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // States pour filtres et détails
+  const [filterAction, setFilterAction] = useState('');
+  const [filterTable, setFilterTable] = useState('');
+  const [searchEmail, setSearchEmail] = useState('');
+  const [expandedLogId, setExpandedLogId] = useState(null);
+
+  const fetchLogs = async () => {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('journal_audit')
+      .select('*')
+      .order('survenu_le', { ascending: false })
+      .limit(150);
+
+    if (!error && data) {
+      setLogs(data);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (user?.role === 'admin') fetchLogs();
+  }, [user]);
+
+  if (user?.role !== 'admin') return <Navigate to="/dashboard" />;
+
+  // Filtrage local des logs
+  const filteredLogs = React.useMemo(() => {
+    return logs.filter(log => {
+      const matchAction = filterAction ? log.action === filterAction : true;
+      const matchTable = filterTable ? log.table_nom === filterTable : true;
+      const matchEmail = searchEmail ? (log.acteur_email || '').toLowerCase().includes(searchEmail.toLowerCase()) : true;
+      return matchAction && matchTable && matchEmail;
+    });
+  }, [logs, filterAction, filterTable, searchEmail]);
+
+  return (
+    <div>
+      <div style={{ marginBottom: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, color: 'var(--slate-900)', marginBottom: '0.25rem' }}>
+            Logs Système & Audit
+          </h1>
+          <p style={{ color: 'var(--slate-500)', fontSize: '0.95rem' }}>
+            Traçabilité totale des actions administratives (Inserts, Updates, Deletes).
+          </p>
+        </div>
+        <button className="btn-premium btn-ghost" onClick={fetchLogs} disabled={loading}>
+          <Activity size={18} style={{ marginRight: '0.5rem' }} /> Rafraîchir
+        </button>
+      </div>
+
+      {/* Barre de filtres */}
+      <div style={{
+        display: 'flex', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap',
+        background: 'white', padding: '1rem', borderRadius: '14px', border: '1px solid var(--slate-100)'
+      }}>
+        <div style={{ flex: '1 1 200px' }}>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--slate-500)', marginBottom: '0.25rem', fontWeight: 600 }}>Action</label>
+          <select className="input-premium-sm" value={filterAction} onChange={(e) => setFilterAction(e.target.value)}>
+            <option value="">Toutes les actions</option>
+            <option value="INSERT">INSERT (Création)</option>
+            <option value="UPDATE">UPDATE (Modification)</option>
+            <option value="DELETE">DELETE (Suppression)</option>
+          </select>
+        </div>
+        <div style={{ flex: '1 1 200px' }}>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--slate-500)', marginBottom: '0.25rem', fontWeight: 600 }}>Table</label>
+          <select className="input-premium-sm" value={filterTable} onChange={(e) => setFilterTable(e.target.value)}>
+            <option value="">Toutes les tables</option>
+            <option value="profils">Profils</option>
+            <option value="journal_audit">Journal d'Audit (Accès)</option>
+          </select>
+        </div>
+        <div style={{ flex: '2 1 300px' }}>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--slate-500)', marginBottom: '0.25rem', fontWeight: 600 }}>Recherche (Email acteur)</label>
+          <input
+            type="text"
+            className="input-premium-sm"
+            placeholder="Rechercher par adresse email..."
+            value={searchEmail}
+            onChange={(e) => setSearchEmail(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="card-premium" style={{ padding: '0', overflowX: 'auto' }}>
+        {loading ? (
+          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--slate-500)' }}>Chargement des logs...</div>
+        ) : filteredLogs.length === 0 ? (
+          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--slate-500)' }}>Aucun log ne correspond à ces critères.</div>
+        ) : (
+          <table className="table-premium" style={{ fontSize: '0.85rem' }}>
+            <thead>
+              <tr>
+                <th>Date / Heure</th>
+                <th>Type</th>
+                <th>Table</th>
+                <th>Acteur Email</th>
+                <th>Rôle</th>
+                <th>Cible (ID)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredLogs.map((log) => (
+                <React.Fragment key={log.id}>
+                  <tr
+                    style={{ cursor: 'pointer', background: expandedLogId === log.id ? 'var(--slate-50)' : 'transparent' }}
+                    onClick={() => setExpandedLogId(expandedLogId === log.id ? null : log.id)}
+                  >
+                    <td>
+                      <div style={{ fontWeight: 600, color: 'var(--slate-700)' }}>
+                        {new Date(log.survenu_le).toLocaleDateString('fr-FR')}
+                      </div>
+                      <div style={{ color: 'var(--slate-400)', fontSize: '0.75rem' }}>
+                        {new Date(log.survenu_le).toLocaleTimeString('fr-FR')}
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`badge-premium badge-${log.action === 'INSERT' ? 'success' : log.action === 'DELETE' ? 'warning' : 'primary'}`} style={{ padding: '0.25rem 0.5rem', fontSize: '0.7rem' }}>
+                        {log.action}
+                      </span>
+                    </td>
+                    <td style={{ fontWeight: 600, color: 'var(--slate-900)' }}>{log.table_nom}</td>
+                    <td>{log.acteur_email || 'Système Autonome'}</td>
+                    <td>
+                      {log.acteur_role ? (
+                        <span className="badge-premium badge-neutral" style={{ padding: '0.2rem 0.4rem', fontSize: '0.7rem' }}>
+                          {log.acteur_role}
+                        </span>
+                      ) : '-'}
+                    </td>
+                    <td>
+                      <code style={{ background: 'var(--slate-100)', padding: '0.2rem 0.4rem', borderRadius: '4px', color: 'var(--slate-600)' }}>
+                        {log.cle_primaire?.id?.substring(0, 8) || 'N/A'}...
+                      </code>
+                    </td>
+                  </tr>
+
+                  {/* Ligne d'extension des détails */}
+                  {expandedLogId === log.id && (
+                    <tr>
+                      <td colSpan="6" style={{ background: 'var(--slate-50)', padding: '1.5rem', borderBottom: '2px solid var(--slate-200)', whiteSpace: 'normal' }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '1.5rem' }}>
+
+                          {/* Infos Techniques */}
+                          <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '2rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+                            <div>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--slate-500)', textTransform: 'uppercase' }}>Adresse IP</span>
+                              <div style={{ fontSize: '0.9rem', color: 'var(--slate-800)', fontFamily: 'monospace' }}>{log.ip_client || 'Non disponible'}</div>
+                            </div>
+                            <div>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--slate-500)', textTransform: 'uppercase' }}>User-Agent (Navigateur)</span>
+                              <div style={{ fontSize: '0.85rem', color: 'var(--slate-600)', maxWidth: '500px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={log.agent_utilisateur}>
+                                {log.agent_utilisateur || 'Non disponible'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Avant / Après */}
+                          {(log.action === 'UPDATE' || log.action === 'DELETE') && (
+                            <div style={{ background: 'white', padding: '1rem', border: '1px solid var(--amber-200)', borderRadius: '8px' }}>
+                              <h4 style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--amber-700)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><X size={14} /> Anciennes Données</h4>
+                              <pre style={{ margin: 0, fontSize: '0.75rem', color: 'var(--slate-600)', whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}>
+                                {JSON.stringify(log.donnees_avant, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+
+                          {(log.action === 'INSERT' || log.action === 'UPDATE') && (
+                            <div style={{ background: 'white', padding: '1rem', border: '1px solid var(--emerald-200)', borderRadius: '8px', gridColumn: log.action === 'INSERT' ? '1 / -1' : 'auto' }}>
+                              <h4 style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--emerald-700)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Check size={14} /> Nouvelles Données</h4>
+                              <pre style={{ margin: 0, fontSize: '0.75rem', color: 'var(--slate-600)', whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}>
+                                {JSON.stringify(log.donnees_apres, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
