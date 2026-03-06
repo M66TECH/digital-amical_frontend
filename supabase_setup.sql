@@ -57,9 +57,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  -- Désactiver temporairement le trigger d'audit pour l'inscription initiale
-  SET LOCAL session_replication_role = 'replica';
-
+  -- Insertion du profil : si cela échoue, la transaction s'annule (ce qui est voulu pour tracer l'erreur exacte)
   INSERT INTO public.profils (id, nom_complet, prenom, nom, email, role, statut, categorie, specialite, fonction, etablissement, universite, telephone)
   VALUES (
     NEW.id,
@@ -78,14 +76,6 @@ BEGIN
   )
   ON CONFLICT (id) DO NOTHING;
 
-  -- Réactiver le système d'audit normal
-  SET LOCAL session_replication_role = 'origin';
-
-  RETURN NEW;
-EXCEPTION WHEN OTHERS THEN
-  -- Cas de secours absolu: On rétablit le comportement normal pour ne pas perturber la base entière et on logue l'erreur
-  SET LOCAL session_replication_role = 'origin';
-  RAISE WARNING 'Echec de l"insertion silencieuse du profil (Supabase 500 error catché): %', SQLERRM;
   RETURN NEW;
 END;
 $$;
